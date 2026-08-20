@@ -1,0 +1,18 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8030:8000"
+    volumes:
+      - ./data:/app/data
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    environment:
+      PULSEWATCH_API_URL: http://api:8000
+    ports:
+      - "8531:8501"
+    depends_on:
+      - api
