@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>pulsewatch live</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0d1117; color: #e6edf3; font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; gap: 16px; align-items: center; padding: 10px 16px; background: #161b22; }
+  header h1 { font-size: 16px; margin: 0; }
+  button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+  button.stop { background: #b62324; }
+  #status { color: #8b949e; }
+  #wrap { padding: 16px; }
+  canvas { width: 100%; height: 340px; background: #010409; border: 1px solid #30363d; border-radius: 8px; }
+  #alerts { margin-top: 12px; max-height: 200px; overflow-y: auto; }
+  .alert { padding: 6px 10px; margin: 4px 0; border-radius: 6px; border-left: 4px solid; }
+  .warn { background: #3a2d12; border-color: #d29922; }
+  .critical { background: #3d1418; border-color: #f85149; }
+  .muted { color: #8b949e; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🫀 pulsewatch <span class="muted">live stream</span></h1>
+  <button id="start">Replay synthetic demo</button>
+  <button id="stop" class="stop">Stop</button>
+  <span id="status">connecting…</span>
+</header>
+<div id="wrap">
+  <canvas id="chart" width="1600" height="340"></canvas>
+  <div id="alerts"></div>
+</div>
+<script>
+const N = 600;                       // points kept on screen
+const values = [], scores = [], marks = [];
+const canvas = document.getElementById('chart');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const alertsEl = document.getElementById('alerts');
+
+function draw() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (values.length < 2) return;
+  const min = Math.min(...values), max = Math.max(...values);
+  const pad = (max - min) * 0.1 + 1e-9;
+  const y = v => h - 24 - ((v - min + pad) / (max - min + 2 * pad)) * (h - 48);
+  const x = i => (i / (N - 1)) * w;
+
+  // anomaly score band (bottom strip)
+  for (let i = 0; i < scores.length; i++) {
+    const s = scores[i];
+    if (s <= 0.4) continue;
+    ctx.fillStyle = s >= 0.9 ? 'rgba(248,81,73,0.85)' : s >= 0.7 ? 'rgba(210,153,34,0.8)' : 'rgba(210,153,34,0.35)';
+    ctx.fillRect(x(i), h - 14, Math.max(w / N, 1.5), 10);
+  }
+  // value line
+  ctx.beginPath();
+  ctx.strokeStyle = '#58a6ff';
+  ctx.lineWidth = 1.6;
+  values.forEach((v, i) => i === 0 ? ctx.moveTo(x(i), y(v)) : ctx.lineTo(x(i), y(v)));
+  ctx.stroke();
+  // alert markers
+  ctx.fillStyle = '#f85149';
+  marks.forEach(i => {
+    if (i >= 0 && i < values.length) {
+      ctx.beginPath();
+      ctx.arc(x(i), y(values[i]), 4, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+  });
+}
+
+function push(point) {
+  values.push(point.value);
+  scores.push(point.max_score);
+  if (values.length > N) { values.shift(); scores.shift(); marks.forEach((m, j) => marks[j] = m - 1); }
+  if (point.alerts) {
+    marks.push(values.length - 1);
+    for (const a of point.alerts) {
+      const div = document.createElement('div');
+      div.className = 'alert ' + a.severity;
+      div.innerHTML = `<b>${a.severity.toUpperCase()}</b> ${a.series} · ${a.detector} ` +
+        `score=${a.score} value=${a.value.toFixed(2)} <span class="muted">${a.detail}</span>`;
+      alertsEl.prepend(div);
+      while (alertsEl.children.length > 30) alertsEl.lastChild.remove();
+    }
+  }
+  draw();
+}
+
+const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+const ws = new WebSocket(`${proto}://${location.host}/ws/stream`);
+ws.onopen = () => statusEl.textContent = 'connected — start a replay';
+ws.onclose = () => statusEl.textContent = 'disconnected';
+let n = 0;
+ws.onmessage = ev => {
+  const msg = JSON.parse(ev.data);
+  if (msg.type === 'point') { push(msg); statusEl.textContent = `streaming ${msg.series} · ${++n} pts`; }
+  if (msg.type === 'replay_done') statusEl.textContent = `replay finished (${n} pts)`;
+};
+
+document.getElementById('start').onclick = () =>
+  fetch('/replay/start', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({speedup: 120})});
+document.getElementById('stop').onclick = () => fetch('/replay/stop', {method: 'POST'});
+</script>
+</body>
+</html>
