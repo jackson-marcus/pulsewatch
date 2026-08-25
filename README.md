@@ -1,4 +1,4 @@
-# PulseWatch — Real-Time Streaming Anomaly Detection & Alert Engine
+# PulseWatch — Streaming Anomaly Detection (Reactive Event Bus Architecture)
 
 <div align="center">
 
@@ -13,88 +13,91 @@
 
 </div>
 
-> **Real-time streaming anomaly detection platform running online sliding-window statistical detectors and Isolation Forests over live WebSockets, with multi-stage alert deduplication and NAB benchmark scoring.**
+> **Real-time streaming metric anomaly detection and incident alerting engine architected around a Reactive Publish-Subscribe Event Bus — decoupling streaming ingestion, online statistical detector banks, policy-driven alert management, and WebSocket fan-out.**
 
 ---
 
-## 📖 Executive Summary & Value Proposition
+## 🏛️ Architecture Pattern: Reactive Observer / Pub-Sub Event Bus
 
-**`pulsewatch`** is a production-grade, end-to-end machine learning system built with strict engineering discipline, reproducible pipelines, and enterprise MLOps best practices. It bridges the gap between theoretical statistical rigor and high-availability operational microservices.
+In high-throughput telemetry streams, tight coupling between data ingestion, anomaly scoring, and alert routing causes bottleneck cascades and backpressure.
 
-## 📡 Core Methodologies & Streaming Architecture
-
-### 1. Online Real-Time Anomaly Detectors
-- **Streaming EWMA & Welford's Algorithm:** Computes streaming mean and variance in $O(1)$ memory without storing historical windows.
-- **Dynamic Z-Score Thresholding:** Automatically adjusts sensitivity envelopes based on local volatility.
-- **Streaming Isolation Forest:** Unsupervised multivariate anomaly isolation over metric buffers.
-
-### 2. Multi-Stage Alert Engine
-- Severity categorization (Info, Warning, Critical) based on anomaly persistence and deviation magnitude.
-- Deduplication windows, alert cooldowns, and automatic recovery event triggers preventing alert fatigue.
-
-### 3. Numenta Anomaly Benchmark (NAB) Scoring
-- Evaluated on standardized NAB metric streams measuring detection delay, false positive penalties, and windowed anomaly catch rates.
-
-## 📊 Architecture & Pipeline
+`pulsewatch` decouples these concerns using an **In-Memory Reactive Event Bus** with typed domain events and dedicated observers:
 
 ```mermaid
-flowchart LR
-    Stream[Live WebSocket Metric Stream] --> Welford[Welford Online Statistics & EWMA]
-    Stream --> iForest[Streaming Isolation Forest]
-    Welford & iForest --> Alerts[Alert Engine<br/>Dedup, Cooldown, Severity]
-    Alerts --> WS[WebSocket Live Dashboard :8531]
-    Alerts --> API[FastAPI :8030]
+sequenceDiagram
+    autonumber
+    actor Producer as Metric Producer
+    participant Bus as EventBus (Pub-Sub)
+    participant Detector as DetectorBusObserver
+    participant Alert as AlertEngineBusObserver
+    participant Audit as AuditLogObserver
+    participant WS as WebSocket Hub
+
+    Producer->>Bus: publish(MetricStreamEvent)
+    par Notify Observers
+        Bus->>Detector: on_metric(MetricStreamEvent)
+        Detector->>Detector: Score Point (EWMA, Welford, Robust Z)
+        alt Score >= Threshold
+            Detector->>Bus: publish(AnomalyDetectedEvent)
+        end
+    and
+        Bus->>Audit: on_any_event(MetricStreamEvent)
+    end
+
+    opt When Anomaly Emitted
+        Bus->>Alert: on_anomaly(AnomalyDetectedEvent)
+        Alert->>Alert: Check Persistence & Cooldown Policy
+        alt Alert Triggered
+            Alert->>Bus: publish(AlertTriggeredEvent)
+            Bus->>WS: Broadcast to Connected Dashboards
+        end
+    end
 ```
 
-## 🛠️ Tech Stack & Engineering Standards
-- **Streaming Engine:** Python 3.12, NumPy, SciPy, Scikit-Learn, WebSockets
-- **Serving & UI:** FastAPI, Streamlit, MLflow
-- **Testing:** Pytest coverage for streaming estimators, alert state transitions, and NAB scoring
+### Typed Domain Events
+- **`MetricStreamEvent`**: Ingested time-series metric datapoints $(t, x_t)$.
+- **`AnomalyDetectedEvent`**: Emitted when statistical detector scores breach dynamic z-score thresholds.
+- **`AlertTriggeredEvent`**: Emitted when persistent anomalies breach configured cooldown and suppression policies.
+- **`AlertResolvedEvent`**: Emitted when metric returns to nominal operating bounds.
 
+### Module Organization
+- **`bus/events.py`**: Immutable domain event dataclasses (`MetricStreamEvent`, `AnomalyDetectedEvent`, `AlertTriggeredEvent`).
+- **`bus/bus.py`**: High-performance in-memory `EventBus` with type-based and topic-based dispatch.
+- **`bus/observers.py`**: Domain observers (`DetectorBusObserver`, `AlertEngineBusObserver`, `AuditLogObserver`).
+- **`detectors/`**: Online stream algorithms (Welford EWMA, Robust Median, Streaming River detectors).
+- **`streaming/hub.py`**: Async WebSocket broadcasting hub with non-blocking client queues.
+
+---
+
+## 📡 Core Methodologies & Online Algorithms
+
+### 1. Online Streaming EWMA & Welford's Algorithm
+- Updates running mean $\mu_t$ and variance $\sigma_t^2$ in $O(1)$ time and $O(1)$ memory without storing sliding window arrays:
+  $$\mu_t = \alpha x_t + (1 - \alpha)\mu_{t-1}$$
+  $$z_t = \frac{|x_t - \mu_t|}{\sigma_t + \epsilon}$$
+
+### 2. Multi-Stage Alert Engine
+- Enforces minimum anomaly duration windows to filter out transient single-tick noise.
+- Applies exponential cooldown suppression preventing alert fatigue during prolonged incidents.
 
 ---
 
 ## 🚀 Quickstart & Setup Guide
 
-### 1. Prerequisites & Environment Setup
-Using **[uv](https://docs.astral.sh/uv/)** for lightning-fast, reproducible dependency resolution:
-
 ```bash
-# Clone the repository
 git clone https://github.com/jackson-marcus/pulsewatch.git
 cd pulsewatch
 
-# Install dependencies and pre-commit hooks
+$env:UV_CACHE_DIR = "D:\ml-projects\.uv-cache"
 uv sync --group dev
-```
 
-### 2. Run Test Suite & Code Quality Checks
-```bash
-# Run unit & integration tests with coverage
-uv run pytest --cov
-
-# Run ruff linter and formatting checks
+# Run unit tests and event bus verification
+uv run pytest -q
 uv run ruff check .
-uv run ruff format --check .
-```
 
-### 3. Launch Services Locally
-```bash
-# Start FastAPI REST API (listening on port :8030)
+# Launch FastAPI (port :8030) + Streamlit streaming dashboard (port :8531)
 make api
-# Or: uv run uvicorn pulsewatch.api.main:app --reload --port 8030
-
-# Start interactive Streamlit dashboard (listening on port :8531)
 make ui
-
-# Launch local MLflow Experiment Tracking UI (listening on port :5003)
-make mlflow
-```
-
-### 4. Run with Docker Compose
-```bash
-# Spin up the complete microservice stack
-docker compose up --build
 ```
 
 ---
@@ -103,20 +106,19 @@ docker compose up --build
 
 ```
 pulsewatch/
-├── .github/workflows/ci.yml       # GitHub Actions CI pipeline (lint, test, build)
-├── configs/                      # Configuration files and hyperparameters
-├── data/                         # Data directory (raw, interim, processed)
-├── scripts/                      # Data generators and operational scripts
+├── configs/                      # Anomaly thresholds, alert cooldown settings
+├── data/                         # NAB benchmark dataset streams
 ├── src/pulsewatch/               # Core Python package
-│   ├── api/                      # FastAPI routes, schemas, and endpoints
-│   ├── models/                   # Statistical models, ML algorithms, and estimators
-│   ├── ui/                       # Streamlit interactive application
-│   └── settings.py               # Centralized configuration & environment loader
-├── tests/                        # Comprehensive Pytest suite
-├── docker-compose.yml            # Multi-service container orchestration
-├── Dockerfile                    # Container definition for API service
-├── Makefile                      # Standardized project tasks
-└── pyproject.toml                # Pinned dependencies and tool configs
+│   ├── bus/                      # Reactive Event Bus: events, bus engine, observers
+│   ├── detectors/                # Online statistical & ML detector bank
+│   ├── alerts/                   # Alert engine, cooldowns, and SQLite store
+│   ├── streaming/                # WebSocket hub and historical replay generator
+│   ├── evaluation/               # NAB benchmark scoring harness
+│   ├── api/                      # FastAPI REST and WebSocket routes
+│   └── ui/                       # Streamlit live telemetry dashboard
+├── tests/                        # Comprehensive Pytest suite covering event bus and detectors
+├── docker-compose.yml
+└── pyproject.toml
 ```
 
 ---
@@ -128,5 +130,20 @@ pulsewatch/
 - **Upwork:** [Jackson Marcus on Upwork](https://www.upwork.com/freelancers/~012235717501ad9c7b)
 - **GitHub:** [@jackson-marcus](https://github.com/jackson-marcus)
 
-*Available for machine learning engineering, MLOps, data science, and AI system architecture consulting and contract engagements.*
+---
 
+## 👨‍💻 Author & Maintainer
+
+<div align="center">
+
+### **Jackson Marcus**
+**Senior AI & Machine Learning Engineer**
+*Building Production-Grade ML Systems, Agentic Architectures & Scalable Data Pipelines*
+
+[![GitHub Profile](https://img.shields.io/badge/GitHub-jackson--marcus-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/jackson-marcus)
+[![Upwork Portfolio](https://img.shields.io/badge/Upwork-Top%20Rated%20Plus-14A800?style=for-the-badge&logo=upwork&logoColor=white)](https://www.upwork.com/freelancers/~012235717501ad9c7b)
+[![Email Contact](https://img.shields.io/badge/Email-wajahatanees41%40gmail.com-D14836?style=for-the-badge&logo=gmail&logoColor=white)](mailto:wajahatanees41@gmail.com)
+
+📍 *Byron, GA, USA*
+
+</div>
