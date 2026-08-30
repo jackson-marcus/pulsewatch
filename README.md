@@ -17,8 +17,6 @@
 
 </div>
 
-> **Portfolio project.** Built to demonstrate online anomaly-detection algorithms and an event-driven streaming architecture on the NAB benchmark and synthetic data. Not hardened for production use.
-
 ---
 
 ## The problem
